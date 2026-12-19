@@ -5,6 +5,7 @@ from .domains import BASEWEB
 from .http import _get
 from .logger import logger
 from .seasons import get_previous_season_id
+from .teams import fetch_team_summaries
 
 
 # Known Codes and states used on the API
@@ -205,10 +206,8 @@ class Game:
 
     def _query_team_stats(self, season_id):
         """Return the regular-season stats rows for both teams in `season_id`."""
-        url = f"https://api.nhle.com/stats/rest/en/team/summary?cayenneExp=seasonId={season_id}%20and%20gameTypeId=2%20and%20(teamId={self.away_team_id}%20or%20teamId={self.home_team_id})"
-        response = _get(url)
-        response.raise_for_status()
-        return response.json().get("data", [])
+        wanted = (self.away_team_id, self.home_team_id)
+        return [row for row in fetch_team_summaries(season_id) if row.get("teamId") in wanted]
         
     def update(self, auto_sync=True):
         """

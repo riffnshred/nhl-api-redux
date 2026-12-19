@@ -670,7 +670,8 @@ teams_info={
 
 import requests
 from datetime import datetime
-from .domains import BASEWEB
+import json
+from .domains import BASE, BASEWEB
 from .http import _get
 from .status import game_schedule_is_irregular, game_is_scheduled, game_is_pre_game, game_is_over, game_is_critical, game_is_live
 from .logger import logger
@@ -745,6 +746,37 @@ def find_last_completed_game(season_schedule):
          return game
    return None
 
+# The stats API only answers team/summary queries that match the shape NHL.com's own
+# stats page sends. Every one of these parameters is required, the sort must be one it
+# recognizes, and the filter must keep this exact order. teamId and `or` are rejected
+# in the filter, so there is no way to ask for one or two teams by id: fetch the whole
+# league for the season (one row per team) and pick the rows out by teamId instead.
+TEAM_SUMMARY_SORT = json.dumps([{"property": "teamId", "direction": "ASC"}], separators=(",", ":"))
+TEAM_SUMMARY_LIMIT = 50
+
+def fetch_team_summaries(season, game_type_id=2):
+   """
+   Return the team/summary rows of every team for a season, one dict per team.
+
+   Args:
+      season: Season ID, e.g. 20252026
+      game_type_id: 2 for regular season, 3 for playoffs (the API refuses preseason)
+
+   Raises:
+      requests.exceptions.RequestException: When the request fails or is refused
+   """
+   params = {
+      "isAggregate": "false",
+      "isGame": "false",
+      "sort": TEAM_SUMMARY_SORT,
+      "start": 0,
+      "limit": TEAM_SUMMARY_LIMIT,
+      "cayenneExp": f"gameTypeId={game_type_id} and seasonId<={season} and seasonId>={season}",
+   }
+   response = _get(f"{BASE}/stats/rest/en/team/summary", params=params)
+   response.raise_for_status()
+   return response.json().get("data", [])
+
 class Team:
    def __init__(self, name):
       self.id = teams_id[name]
@@ -772,25 +804,19 @@ class Team:
       Fetch complete team stats from NHL API
       
       Args:
-         season: Season ID (default: "20232024")
+         season: Season ID (default: "20242025")
          game_type_id: Game type (2 for regular season, 3 for playoffs)
-      
+
       Returns:
          Dict with all team stats or empty dict if failed
       """
-      url = f"https://api.nhle.com/stats/rest/en/team/summary?sort=shotsForPerGame&cayenneExp=seasonId={season}%20and%20gameTypeId={game_type_id}%20and%20teamId={self.id}"
-      
       try:
-         response = _get(url)
-         response.raise_for_status()
-         data = response.json()
-         
-         # Return all stats from the endpoint
-         if "data" in data and len(data["data"]) > 0:
-            return data["data"][0]  # Return complete team stats object
-         else:
-            return {}
-            
+         rows = fetch_team_summaries(season, game_type_id)
       except requests.exceptions.RequestException as e:
-         logger.warning("Request to %s failed: %s", url, e)
+         logger.warning("Team stats request for %s failed: %s", self.abbrev, e)
          return {}
+
+      for row in rows:
+         if row.get("teamId") == self.id:
+            return row
+      return {}
